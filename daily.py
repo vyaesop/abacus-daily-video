@@ -58,8 +58,20 @@ def pick():
 def gemini(model, body, timeout=60):
     r = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", json.dumps(body).encode(), {"x-goog-api-key": secret("GEMINI_API_KEY"), "Content-Type": "application/json"})
     try: return json.load(urllib.request.urlopen(r, timeout=timeout))["candidates"][0]["content"]["parts"]
-    except urllib.error.HTTPError as e: raise RuntimeError(f"{model} {e.code} {' '.join(e.read().decode()[:260].split())}")
+    except urllib.error.HTTPError as e:
+        b = e.read().decode(errors="replace"); q = " ".join(sorted(set(re.findall(r'"quotaId":\s*"([^"]+)"', b)))); w = re.search(r'"retryDelay":\s*"([\d.]+)s', b)
+        x = RuntimeError(f"{model} {e.code} {q or ' '.join(b[:200].split())}"); x.code = e.code; x.wait = float(w[1]) if w else 0; raise x
     except (OSError, KeyError, IndexError) as e: raise RuntimeError(f"{model} {type(e).__name__}")
+def patient(models, body, timeout=60):
+    """Limits per minute are waited out, and do not cost a retake. A model whose daily limit is used up is replaced by the next one."""
+    for m in models:
+        for n in range(7):
+            try: return gemini(m, body, timeout)
+            except RuntimeError as e:
+                last = e; c = getattr(e, "code", 0)
+                if "PerDay" in str(e) or c in (400, 401, 403, 404): break
+                time.sleep(min(70, max(getattr(e, "wait", 0)+2, 10*(n+1))) if c == 429 else 8*(n+1))
+    raise last
 def save(p, a):
     with wave.open(p, "wb") as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(TR); w.writeframes(np.asarray(a).astype("<i2").tobytes())
 def load(p): return np.frombuffer(wave.open(p).readframes(10**9), "<i2")
@@ -122,12 +134,12 @@ def voices(d):
             rest = []
             if take: todo = todo[1:]+todo[:1]
             if take == 3: todo, rest = todo[:1], todo[1:]
-            model = VOICE_MODELS[1] if take == 2 else VOICE_MODELS[0]; raw = f"{D}/take-{who}-{take}.wav"
+            models = VOICE_MODELS[::-1] if take == 2 else VOICE_MODELS; raw = f"{D}/take-{who}-{take}.wav"
             try:
                 if not os.path.exists(raw):
-                    p = gemini(model, {"contents": [{"role": "user", "parts": [{"text": "\n\n[long pause]\n\n".join(t for _, t in todo)}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": d.get("voices", {}).get(who, VOICES[who])}}}}}, 90)
+                    p = patient(models, {"contents": [{"role": "user", "parts": [{"text": "\n\n[long pause]\n\n".join(t for _, t in todo)}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": d.get("voices", {}).get(who, VOICES[who])}}}}}, 90)
                     save(raw, np.frombuffer(base64.b64decode(p[0]["inlineData"]["data"]), "<i2"))
-            except RuntimeError as e: notes.append(str(e)[:160]); time.sleep(0 if "PerDay" in str(e) else 15); continue
+            except RuntimeError as e: notes.append(str(e)[:160]); todo += rest; continue
             parts = split(trim_burst(load(raw)), [t for _, t in todo])
             if not parts: notes.append(f"take {take}: fewer phrases than lines"); todo += rest; continue
             for (i, t), a in zip(list(todo), parts):

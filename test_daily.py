@@ -17,6 +17,14 @@ for w, h in (("ጥቁሩ ስሞል አልቋል። ቀዩ ግን ሦስት አ�
 for w, h in (("እኔ ምን አውቃለሁ እትዬ? ሁሉንም ቆጥሬ ነው የሰጠሁት!", "እኔ ምን አቃለሁ እትዬ ሁሉንም ቆጥሬ ነው የሰጠሁት።"), ("አባቴ፣ እሱስ ተሰጥቶኛል!", "አባቴ እሱ እስታሰጥንል"), ("እማዬ! እሱ ያንቺ ነው፣ አይሸጥም!", "ማይ እሱ የያንች ነው አይሸጥም"), ("ቀዩን አምጣው!", "ቀይ አምጣው።")): t("approved line passes", D.score(w, h) >= D.MIN_LINE, round(D.score(w, h), 2))
 t("spelling variants score 1", D.score("ሦስት ዓይን ፀሐይ", "ሶስት አይን ጸሀይ") == 1)
 B, ST = D.bank, D.state; tm = (datetime.now(D.EAT)+timedelta(days=1)).date().isoformat(); mk = lambda i, **k: dict(d, id=i, **k)
+def busy(model, body, timeout=0):
+    calls.append(model)
+    if model == "a": x = RuntimeError("a 429 RequestsPerDay")
+    elif len(calls) < 4: x = RuntimeError("b 429 RequestsPerMinute")
+    else: return "sound"
+    x.code = 429; x.wait = 30; raise x
+calls, waits = [], []; G, Z = D.gemini, D.time.sleep; D.gemini, D.time.sleep = busy, waits.append
+t("limits: daily -> next model, per minute -> wait and go on", D.patient(["a", "b"], {}) == "sound" and calls == ["a", "b", "b", "b"] and waits == [32, 32], (calls, waits)); D.gemini, D.time.sleep = G, Z
 D.bank = lambda: {x["id"]: x for x in [mk("a", status="approved", order=2), mk("b", status="approved", order=1), mk("c", status="draft"), mk("e", status="approved", order=9, window=[tm, tm]), mk("f", status="approved", window=["2026-01-01", "2026-01-02"]), mk("g", status="approved", order=0)]}; D.state = lambda: {"posted": {"g": {}}}
 t("pick: dated first, no drafts, no expired, no repeats", D.pick() == ["e", "b", "a"], D.pick()); D.bank, D.state = B, ST
 n = datetime.now(D.EAT); q = [{"dueAt": (n+timedelta(days=i)).replace(hour=12).astimezone(D.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")} for i in (1, 2, 4)]
