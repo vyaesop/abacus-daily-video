@@ -1,0 +1,9 @@
+work/
+build/
+out/
+assets/
+bank/
+__pycache__/
+*.log
+*.key
+local.py
